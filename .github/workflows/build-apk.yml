@@ -31,9 +31,9 @@ jobs:
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --legacy-peer-deps || npm install --legacy-peer-deps
           else
-            npm install
+            npm install --legacy-peer-deps
           fi
 
           CAP_MAJOR=$(node -p "try{require('./node_modules/@capacitor/core/package.json').version.split('.')[0]}catch(e){''}")
@@ -43,7 +43,7 @@ jobs:
             PKG="@capacitor-mlkit/barcode-scanning"
           fi
 
-          npm install --no-save "$PKG" || npm install --no-save --legacy-peer-deps "$PKG" || npm install --no-save --legacy-peer-deps @capacitor-mlkit/barcode-scanning
+          npm install --no-save --legacy-peer-deps "$PKG" || npm install --no-save --legacy-peer-deps @capacitor-mlkit/barcode-scanning
 
       - name: Add Android platform if missing
         run: |
@@ -89,6 +89,11 @@ jobs:
 
       - name: Sync Capacitor web assets
         run: npx cap sync android
+
+      - name: Verify BarcodeScanner plugin in Android project
+        run: |
+          grep -rn "BarcodeScanner" android/app/src/main || true
+          cat android/app/src/main/assets/capacitor.plugins.json || true
 
       - name: Ensure internet and cleartext traffic in AndroidManifest
         run: |
