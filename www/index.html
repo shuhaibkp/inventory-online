@@ -18,7 +18,7 @@
     .full { grid-column:1 / -1; }
     #status { font-size:12px; color:var(--muted); margin-top:8px; }
     .item { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:10px; margin-bottom:8px; }
-    .item-top { display:flex; justify-content:space-between; font-weight:700; }
+    .item-top { display:flex; justify-content:space-between; font-weight:700; gap:8px; }
     .meta { font-size:12px; color:var(--muted); margin-top:4px; }
   </style>
 </head>
@@ -53,16 +53,27 @@
   <div id="list"></div>
 
   <script>
-    const SCRIPT_URL = 'PASTE_YOUR_APPS_SCRIPT_EXEC_URL_HERE';
-    const STORAGE_KEY = 'al_arabia_inventory_online_v1';
-    let items = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbydbAeZID-EJEZVhYwVEDKdM3UPfj-aenMiEVlN61o1JDv2Dvks4srsn4gmfS8VJvRv/exec';
+    const ITEMS_KEY = 'inventory_online_items_v2';
+    const QUEUE_KEY = 'inventory_online_queue_v2';
+
+    let items = JSON.parse(localStorage.getItem(ITEMS_KEY) || '[]');
+    let queue = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]');
+    let syncing = false;
 
     const statusEl = document.getElementById('status');
     const listEl = document.getElementById('list');
     const searchEl = document.getElementById('search');
+    const syncBtn = document.getElementById('syncBtn');
 
     function setStatus(msg) { statusEl.textContent = msg; }
-    function saveLocal() { localStorage.setItem(STORAGE_KEY, JSON.stringify(items)); }
+    function persist() {
+      localStorage.setItem(ITEMS_KEY, JSON.stringify(items));
+      localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+    }
+    function escapeHtml(v) {
+      return String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    }
 
     function render() {
       const q = (searchEl.value || '').toLowerCase().trim();
@@ -73,58 +84,90 @@
       listEl.innerHTML = filtered.map(i => `
         <div class="item">
           <div class="item-top">
-            <span>${escapeHtml(i.name || '')}</span>
-            <span>Unit: ${escapeHtml(i.unitPrice ?? '-')}</span>
+            <span>${escapeHtml(i.name)}</span>
+            <span>Unit: ${escapeHtml(i.unitPrice || '-')}</span>
           </div>
           <div class="meta">
-            Barcode: ${escapeHtml(i.barcode || '-')} · ${escapeHtml(i.category || '-')} · Box: ${escapeHtml(i.boxPrice ?? '-')} · Qty: ${escapeHtml(i.inventory ?? '-')}
+            Barcode: ${escapeHtml(i.barcode || '-')} · ${escapeHtml(i.category || '-')} · Box: ${escapeHtml(i.boxPrice || '-')} · Qty: ${escapeHtml(i.inventory || '-')}
           </div>
         </div>
       `).join('') || '<div class="meta">No items yet.</div>';
     }
 
-    function escapeHtml(v) {
-      return String(v).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    function upsertLocal(incoming) {
+      const id = String(incoming.id || incoming.barcode || '');
+      const idx = items.findIndex(x => String(x.id) === id);
+      if (idx >= 0) {
+        const currentTime = Date.parse(items[idx].updatedAt || 0) || 0;
+        const nextTime = Date.parse(incoming.updatedAt || 0) || 0;
+        if (nextTime >= currentTime) items[idx] = { ...items[idx], ...incoming, id };
+      } else {
+        items.unshift({ ...incoming, id });
+      }
     }
 
-    async function postToCloud(payload) {
-      if (!SCRIPT_URL || SCRIPT_URL.startsWith('PASTE_')) {
-        setStatus('Saved locally (set SCRIPT_URL to sync).');
-        return;
-      }
-      await fetch(SCRIPT_URL, {
+    async function sendOp(op) {
+      const res = await fetch(SCRIPT_URL, {
         method: 'POST',
+        redirect: 'follow',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(op)
       });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
     }
 
-    async function syncFromCloud() {
-      if (!SCRIPT_URL || SCRIPT_URL.startsWith('PASTE_')) {
-        render();
-        return;
-      }
-      setStatus('Syncing from Google Sheets...');
+    async function refreshAndSync() {
+      if (syncing) return;
+      syncing = true;
+      syncBtn.disabled = true;
+      setStatus('Syncing...');
       try {
-        const res = await fetch(SCRIPT_URL, { cache: 'no-store' });
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          items = data;
-          saveLocal();
-          render();
-          setStatus('Synced ' + items.length + ' items from cloud.');
+        const remaining = [];
+        for (const op of queue) {
+          try { await sendOp(op); } catch { remaining.push(op); }
         }
-      } catch (err) {
+        queue = remaining;
+        persist();
+
+        const res = await fetch(SCRIPT_URL + (SCRIPT_URL.includes('?') ? '&' : '?') + 't=' + Date.now(), {
+          cache: 'no-store',
+          redirect: 'follow'
+        });
+        const cloud = await res.json();
+        if (Array.isArray(cloud)) {
+          const pendingIds = new Set(queue.map(q => String(q.item?.id || q.id || '')));
+          const merged = [];
+          for (const row of cloud) {
+            const id = String(row.id || row.barcode || '');
+            if (!id || pendingIds.has(id)) continue;
+            merged.push({ ...row, id });
+          }
+          for (const localItem of items) {
+            if (pendingIds.has(String(localItem.id))) merged.unshift(localItem);
+          }
+          items = merged;
+          persist();
+        }
         render();
-        setStatus('Offline / sync error: showing local items.');
+        setStatus(queue.length
+          ? `Synced. ${queue.length} offline change(s) still queued.`
+          : `Synced ${items.length} item(s) with Google Sheets.`
+        );
+      } catch {
+        render();
+        setStatus(`Offline: showing ${items.length} local item(s), ${queue.length} queued.`);
+      } finally {
+        syncing = false;
+        syncBtn.disabled = false;
       }
     }
 
     document.getElementById('itemForm').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const barcode = document.getElementById('barcode').value.trim();
       const item = {
-        id: String(Date.now()),
-        barcode: document.getElementById('barcode').value.trim(),
+        id: barcode || String(Date.now()),
+        barcode,
         name: document.getElementById('name').value.trim(),
         category: document.getElementById('category').value,
         unitPrice: document.getElementById('unitPrice').value,
@@ -132,24 +175,20 @@
         inventory: document.getElementById('inventory').value,
         updatedAt: new Date().toISOString()
       };
-      items.unshift(item);
-      saveLocal();
+      upsertLocal(item);
+      const op = { action: 'upsert', item };
+      queue.push(op);
+      persist();
       render();
       e.target.reset();
-      setStatus('Uploading to Google Sheets...');
-      try {
-        await postToCloud({ action: 'upsert', item });
-        setStatus('Saved & synced to Google Sheets.');
-      } catch (err) {
-        setStatus('Saved locally; upload failed (tap Refresh / Sync).');
-      }
+      await refreshAndSync();
     });
 
-    document.getElementById('syncBtn').addEventListener('click', syncFromCloud);
+    syncBtn.addEventListener('click', refreshAndSync);
     searchEl.addEventListener('input', render);
 
     render();
-    syncFromCloud();
+    refreshAndSync();
   </script>
 </body>
 </html>
