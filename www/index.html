@@ -295,10 +295,28 @@
       }
     }
 
+    function resolveNativeScanner() {
+      const cap = window.Capacitor;
+      const plugins = cap?.Plugins || {};
+      for (const key of ['BarcodeScanner', 'CapacitorBarcodeScanning', 'MLKitBarcodeScanning']) {
+        if (plugins[key] && typeof plugins[key].scan === 'function') {
+          return plugins[key];
+        }
+      }
+      if (typeof cap?.registerPlugin === 'function') {
+        try {
+          const p = cap.registerPlugin('BarcodeScanner');
+          if (p && typeof p.scan === 'function') return p;
+        } catch (_) {}
+      }
+      return null;
+    }
+
     scanBtn.addEventListener('click', async () => {
-      const nativeScanner = window.Capacitor?.Plugins?.BarcodeScanner;
-      if (!nativeScanner || typeof nativeScanner.scan !== 'function') {
-        setStatus('Native scanner unavailable in build');
+      const nativeScanner = resolveNativeScanner();
+      if (!nativeScanner) {
+        const keys = Object.keys(window.Capacitor?.Plugins || {}).join(',') || 'none';
+        setStatus(`No scanner bridge (plugins: ${keys})`);
         searchEl.focus();
         return;
       }
@@ -315,8 +333,8 @@
         searchEl.value = code;
         render();
         setStatus(`Scanned ${code}`);
-      } catch (_) {
-        setStatus('Scanner closed or unavailable');
+      } catch (err) {
+        setStatus(err?.message ? `Scanner: ${err.message}` : 'Scanner closed or unavailable');
       }
     });
 
