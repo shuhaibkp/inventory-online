@@ -160,6 +160,7 @@
     let items = JSON.parse(localStorage.getItem(ITEMS_KEY) || '[]');
     let queue = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]');
     let syncing = false;
+    let moduleListenerAdded = false;
 
     const searchEl = document.getElementById('search');
     const scanBtn = document.getElementById('scanBtn');
@@ -321,8 +322,26 @@
         return;
       }
 
-      setStatus('Opening scanner...');
+      setStatus('Checking scanner module...');
       try {
+        if (typeof nativeScanner.isGoogleBarcodeScannerModuleAvailable === 'function') {
+          const avail = await nativeScanner.isGoogleBarcodeScannerModuleAvailable();
+          if (!avail?.available && typeof nativeScanner.installGoogleBarcodeScannerModule === 'function') {
+            if (!moduleListenerAdded && typeof nativeScanner.addListener === 'function') {
+              moduleListenerAdded = true;
+              nativeScanner.addListener('googleBarcodeScannerModuleInstallProgress', (ev) => {
+                const pct = typeof ev?.progress === 'number' ? Math.round(ev.progress * 100) : null;
+                setStatus(pct !== null ? `Installing scanner module (${pct}%)...` : 'Installing scanner module...');
+              });
+            }
+            setStatus('Installing scanner module...');
+            await nativeScanner.installGoogleBarcodeScannerModule();
+            setStatus('Module ready — tap Scan Barcode again');
+            return;
+          }
+        }
+
+        setStatus('Opening scanner...');
         const result = await nativeScanner.scan({ autoZoom: true });
         const raw = result?.barcodes?.[0]?.rawValue || result?.barcodes?.[0]?.displayValue || '';
         const code = String(raw).trim();
@@ -334,7 +353,12 @@
         render();
         setStatus(`Scanned ${code}`);
       } catch (err) {
-        setStatus(err?.message ? `Scanner: ${err.message}` : 'Scanner closed or unavailable');
+        const msg = String(err?.message || '');
+        if (msg.toLowerCase().includes('installgooglebarcodescannermodule')) {
+          setStatus('Module download started — retry in a moment');
+        } else {
+          setStatus(msg ? `Scanner: ${msg}` : 'Scanner closed or unavailable');
+        }
       }
     });
 
