@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>inventory.online</title>
+  <style>
+    :root { --bg:#0d1f17; --card:#153125; --accent:#d4af37; --text:#f4f7f5; --muted:#9fb5aa; --border:#274d3c; }
+    * { box-sizing:border-box; font-family:system-ui,-apple-system,sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--text); padding:14px; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
+    h1 { margin:0; font-size:18px; color:var(--accent); }
+    button { border:0; border-radius:8px; padding:10px 14px; font-weight:600; cursor:pointer; background:var(--accent); color:#0d1f17; }
+    button.secondary { background:#234637; color:var(--text); border:1px solid var(--border); }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:12px; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    input, select { width:100%; padding:10px; border-radius:8px; border:1px solid var(--border); background:#0b1913; color:var(--text); }
+    .full { grid-column:1 / -1; }
+    #status { font-size:12px; color:var(--muted); margin-top:8px; }
+    .item { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:10px; margin-bottom:8px; }
+    .item-top { display:flex; justify-content:space-between; font-weight:700; }
+    .meta { font-size:12px; color:var(--muted); margin-top:4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>inventory.online</h1>
+    <button id="syncBtn" class="secondary" type="button">Refresh / Sync</button>
+  </header>
+
+  <form id="itemForm" class="card">
+    <div class="grid">
+      <input id="barcode" placeholder="Barcode" required />
+      <input id="name" placeholder="Item name" required />
+      <select id="category">
+        <option>grocery</option>
+        <option>beverage</option>
+        <option>food</option>
+        <option>candy</option>
+        <option>electronics</option>
+        <option>tool</option>
+        <option>tobacco</option>
+      </select>
+      <input id="unitPrice" type="number" step="0.01" placeholder="Unit price" />
+      <input id="boxPrice" type="number" step="0.01" placeholder="Box price" />
+      <input id="inventory" type="number" step="1" placeholder="Inventory qty" />
+      <button class="full" type="submit">Save & Sync Item</button>
+    </div>
+    <div id="status">Ready.</div>
+  </form>
+
+  <input id="search" placeholder="Search by name or barcode..." style="margin-bottom:10px;" />
+  <div id="list"></div>
+
+  <script>
+    const SCRIPT_URL = 'PASTE_YOUR_APPS_SCRIPT_EXEC_URL_HERE';
+    const STORAGE_KEY = 'al_arabia_inventory_online_v1';
+    let items = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+
+    const statusEl = document.getElementById('status');
+    const listEl = document.getElementById('list');
+    const searchEl = document.getElementById('search');
+
+    function setStatus(msg) { statusEl.textContent = msg; }
+    function saveLocal() { localStorage.setItem(STORAGE_KEY, JSON.stringify(items)); }
+
+    function render() {
+      const q = (searchEl.value || '').toLowerCase().trim();
+      const filtered = items.filter(i =>
+        String(i.name || '').toLowerCase().includes(q) ||
+        String(i.barcode || '').toLowerCase().includes(q)
+      );
+      listEl.innerHTML = filtered.map(i => `
+        <div class="item">
+          <div class="item-top">
+            <span>${escapeHtml(i.name || '')}</span>
+            <span>Unit: ${escapeHtml(i.unitPrice ?? '-')}</span>
+          </div>
+          <div class="meta">
+            Barcode: ${escapeHtml(i.barcode || '-')} · ${escapeHtml(i.category || '-')} · Box: ${escapeHtml(i.boxPrice ?? '-')} · Qty: ${escapeHtml(i.inventory ?? '-')}
+          </div>
+        </div>
+      `).join('') || '<div class="meta">No items yet.</div>';
+    }
+
+    function escapeHtml(v) {
+      return String(v).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    }
+
+    async function postToCloud(payload) {
+      if (!SCRIPT_URL || SCRIPT_URL.startsWith('PASTE_')) {
+        setStatus('Saved locally (set SCRIPT_URL to sync).');
+        return;
+      }
+      await fetch(SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+    }
+
+    async function syncFromCloud() {
+      if (!SCRIPT_URL || SCRIPT_URL.startsWith('PASTE_')) {
+        render();
+        return;
+      }
+      setStatus('Syncing from Google Sheets...');
+      try {
+        const res = await fetch(SCRIPT_URL, { cache: 'no-store' });
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          items = data;
+          saveLocal();
+          render();
+          setStatus('Synced ' + items.length + ' items from cloud.');
+        }
+      } catch (err) {
+        render();
+        setStatus('Offline / sync error: showing local items.');
+      }
+    }
+
+    document.getElementById('itemForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const item = {
+        id: String(Date.now()),
+        barcode: document.getElementById('barcode').value.trim(),
+        name: document.getElementById('name').value.trim(),
+        category: document.getElementById('category').value,
+        unitPrice: document.getElementById('unitPrice').value,
+        boxPrice: document.getElementById('boxPrice').value,
+        inventory: document.getElementById('inventory').value,
+        updatedAt: new Date().toISOString()
+      };
+      items.unshift(item);
+      saveLocal();
+      render();
+      e.target.reset();
+      setStatus('Uploading to Google Sheets...');
+      try {
+        await postToCloud({ action: 'upsert', item });
+        setStatus('Saved & synced to Google Sheets.');
+      } catch (err) {
+        setStatus('Saved locally; upload failed (tap Refresh / Sync).');
+      }
+    });
+
+    document.getElementById('syncBtn').addEventListener('click', syncFromCloud);
+    searchEl.addEventListener('input', render);
+
+    render();
+    syncFromCloud();
+  </script>
+</body>
+</html>
