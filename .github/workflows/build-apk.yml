@@ -88,12 +88,13 @@ jobs:
           EOF
 
       - name: Sync Capacitor web assets
-        run: npx cap sync android
+        run: npx cap sync android --force
 
-      - name: Verify BarcodeScanner plugin in Android project
+      - name: Inspect registered Capacitor plugins
         run: |
-          grep -rn "BarcodeScanner" android/app/src/main || true
+          ls -la android/app/src/main/assets/ || true
           cat android/app/src/main/assets/capacitor.plugins.json || true
+          grep -rn "barcode-scanning\|BarcodeScanner" android/capacitor.settings.gradle android/app/build.gradle || true
 
       - name: Ensure internet and cleartext traffic in AndroidManifest
         run: |
