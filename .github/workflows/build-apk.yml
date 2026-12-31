@@ -30,21 +30,6 @@ jobs:
 
       - name: Install dependencies
         run: |
-          node - <<'EOF'
-          const fs = require('fs');
-          const pkgPath = 'package.json';
-          if (fs.existsSync(pkgPath)) {
-            const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-            pkg.dependencies = pkg.dependencies || {};
-            const capCore = pkg.dependencies['@capacitor/core'] || '';
-            const major = (capCore.match(/(\d+)/) || [])[1];
-            if (!pkg.dependencies['@capacitor-mlkit/barcode-scanning']) {
-              pkg.dependencies['@capacitor-mlkit/barcode-scanning'] = major ? `^${major}.0.0` : '^7.0.0';
-              fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
-            }
-          }
-          EOF
-
           if [ -f package-lock.json ]; then
             npm ci --legacy-peer-deps || npm install --legacy-peer-deps
           else
@@ -98,10 +83,8 @@ jobs:
 
       - name: Verify BarcodeScanner plugin registration
         run: |
-          cat android/app/src/main/assets/capacitor.plugins.json || true
-          if ! grep -q "BarcodeScanner" android/app/src/main/assets/capacitor.plugins.json 2>/dev/null; then
-            echo "WARNING: BarcodeScanner not found in capacitor.plugins.json"
-          fi
+          cat android/app/src/main/assets/capacitor.plugins.json
+          grep -q "BarcodeScanner" android/app/src/main/assets/capacitor.plugins.json
 
       - name: Ensure internet and cleartext traffic in AndroidManifest
         run: |
