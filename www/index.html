@@ -122,7 +122,6 @@
       <button id="clearBtn" class="btn-clear" type="button">Clear</button>
       <button id="syncBtn" class="btn-refresh" type="button">Refresh</button>
     </div>
-    <input id="cameraInput" type="file" accept="image/*" capture="environment" style="display:none;" />
   </div>
 
   <div class="status-bar">
@@ -166,7 +165,6 @@
     const scanBtn = document.getElementById('scanBtn');
     const clearBtn = document.getElementById('clearBtn');
     const syncBtn = document.getElementById('syncBtn');
-    const cameraInput = document.getElementById('cameraInput');
     const countText = document.getElementById('countText');
     const statusText = document.getElementById('statusText');
     const listEl = document.getElementById('list');
@@ -297,33 +295,29 @@
       }
     }
 
-    scanBtn.addEventListener('click', () => {
-      cameraInput.value = '';
-      cameraInput.click();
-    });
+    scanBtn.addEventListener('click', async () => {
+      const nativeScanner = window.Capacitor?.Plugins?.BarcodeScanner;
+      if (!nativeScanner || typeof nativeScanner.scan !== 'function') {
+        setStatus('Native scanner unavailable in build');
+        searchEl.focus();
+        return;
+      }
 
-    cameraInput.addEventListener('change', async (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (!file) return;
-      setStatus('Reading barcode...');
+      setStatus('Opening scanner...');
       try {
-        if ('BarcodeDetector' in window) {
-          const bitmap = await createImageBitmap(file);
-          const detector = new BarcodeDetector({
-            formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr_code']
-          });
-          const codes = await detector.detect(bitmap);
-          if (codes && codes.length && codes[0].rawValue) {
-            const code = String(codes[0].rawValue).trim();
-            searchEl.value = code;
-            render();
-            setStatus(`Scanned ${code}`);
-            return;
-          }
+        const result = await nativeScanner.scan({ autoZoom: true });
+        const raw = result?.barcodes?.[0]?.rawValue || result?.barcodes?.[0]?.displayValue || '';
+        const code = String(raw).trim();
+        if (!code) {
+          setStatus('Scan cancelled');
+          return;
         }
-      } catch (_) {}
-      searchEl.focus();
-      setStatus('No barcode read — type code');
+        searchEl.value = code;
+        render();
+        setStatus(`Scanned ${code}`);
+      } catch (_) {
+        setStatus('Scanner closed or unavailable');
+      }
     });
 
     itemForm.addEventListener('submit', async (e) => {
