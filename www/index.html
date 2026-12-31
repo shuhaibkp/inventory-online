@@ -53,7 +53,7 @@
   <div id="list"></div>
 
   <script>
-    const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbydbAeZID-EJEZVhYwVEDKdM3UPfj-aenMiEVlN61o1JDv2Dvks4srsn4gmfS8VJvRv/exec';
+    const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwBYNCAGMDNzaG6s9FhUueMxndF8sF1iLPOAzOr045fYFs4QOGL0xmKi_WOIsfmN2Lp/exec';
     const ITEMS_KEY = 'inventory_online_items_v2';
     const QUEUE_KEY = 'inventory_online_queue_v2';
 
@@ -117,7 +117,6 @@
         });
         if (!res.ok) throw new Error('HTTP ' + res.status);
       } catch (err) {
-        // Fallback for Android WebViews that reject Apps Script POST redirect responses
         await fetch(SCRIPT_URL, {
           method: 'POST',
           mode: 'no-cors',
@@ -140,11 +139,17 @@
         queue = remaining;
         persist();
 
-        const res = await fetch(SCRIPT_URL + (SCRIPT_URL.includes('?') ? '&' : '?') + 't=' + Date.now(), {
-          cache: 'no-store',
-          redirect: 'follow'
-        });
-        const cloud = await res.json();
+        let cloud = null;
+        try {
+          const res = await fetch(SCRIPT_URL + (SCRIPT_URL.includes('?') ? '&' : '?') + 't=' + Date.now(), {
+            cache: 'no-store',
+            redirect: 'follow'
+          });
+          if (res.ok) cloud = await res.json();
+        } catch (_) {
+          cloud = null;
+        }
+
         if (Array.isArray(cloud)) {
           const pendingIds = new Set(queue.map(q => String(q.item?.id || q.id || '')));
           const merged = [];
@@ -158,12 +163,15 @@
           }
           items = merged;
           persist();
+          render();
+          setStatus(queue.length
+            ? `Synced. ${queue.length} offline change(s) still queued.`
+            : `Synced ${items.length} item(s) with Google Sheets.`
+          );
+        } else {
+          render();
+          setStatus(`Uploaded (${queue.length} queued); could not refresh sheet.`);
         }
-        render();
-        setStatus(queue.length
-          ? `Synced. ${queue.length} offline change(s) still queued.`
-          : `Synced ${items.length} item(s) with Google Sheets.`
-        );
       } catch (err) {
         render();
         setStatus(`Sync error (${err && err.message ? err.message : 'network'}): ${items.length} local, ${queue.length} queued.`);
