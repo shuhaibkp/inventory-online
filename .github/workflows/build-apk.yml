@@ -35,6 +35,7 @@ jobs:
           else
             npm install
           fi
+          npm install --no-save @capacitor-mlkit/barcode-scanning
 
       - name: Add Android platform if missing
         run: |
@@ -81,64 +82,19 @@ jobs:
       - name: Sync Capacitor web assets
         run: npx cap sync android
 
-      - name: Ensure camera permission in AndroidManifest
+      - name: Ensure internet and cleartext traffic in AndroidManifest
         run: |
           python3 - <<'EOF'
           from pathlib import Path
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           text = manifest.read_text(encoding="utf-8")
-          perm = '<uses-permission android:name="android.permission.CAMERA" />'
-          feat = '<uses-feature android:name="android.hardware.camera" android:required="false" />'
-          if perm not in text:
-              text = text.replace("<application", f"{perm}\n    {feat}\n\n    <application", 1)
+          internet = '<uses-permission android:name="android.permission.INTERNET" />'
+          if internet not in text:
+              text = text.replace("<application", f"{internet}\n\n    <application", 1)
           if 'android:usesCleartextTraffic="true"' not in text and "<application" in text:
               text = text.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
           manifest.write_text(text, encoding="utf-8")
-          EOF
-
-      - name: Patch MainActivity for WebView camera requests
-        run: |
-          python3 - <<'EOF'
-          from pathlib import Path
-
-          matches = list(Path("android/app/src/main/java").rglob("MainActivity.java"))
-          if not matches:
-              raise SystemExit("MainActivity.java not found")
-          main_java = matches[0]
-          code = main_java.read_text(encoding="utf-8")
-
-          if "onPermissionRequest" not in code:
-              imports = (
-                  "\nimport android.os.Bundle;"
-                  "\nimport android.webkit.PermissionRequest;"
-                  "\nimport com.getcapacitor.BridgeWebChromeClient;\n"
-              )
-              if "import com.getcapacitor.BridgeActivity;" in code:
-                  code = code.replace(
-                      "import com.getcapacitor.BridgeActivity;",
-                      "import com.getcapacitor.BridgeActivity;" + imports,
-                      1,
-                  )
-
-              hook = (
-                  "\n  @Override\n"
-                  "  public void onCreate(Bundle savedInstanceState) {\n"
-                  "    super.onCreate(savedInstanceState);\n"
-                  "    if (this.bridge != null && this.bridge.getWebView() != null) {\n"
-                  "      this.bridge.getWebView().setWebChromeClient(new BridgeWebChromeClient(this.bridge) {\n"
-                  "        @Override\n"
-                  "        public void onPermissionRequest(final PermissionRequest request) {\n"
-                  "          runOnUiThread(() -> request.grant(request.getResources()));\n"
-                  "        }\n"
-                  "      });\n"
-                  "    }\n"
-                  "  }\n"
-              )
-              idx = code.rfind("}")
-              if idx != -1:
-                  code = code[:idx] + hook + code[idx:]
-                  main_java.write_text(code, encoding="utf-8")
           EOF
 
       - name: Build debug APK
