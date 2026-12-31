@@ -107,13 +107,24 @@
     }
 
     async function sendOp(op) {
-      const res = await fetch(SCRIPT_URL, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(op)
-      });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const body = JSON.stringify(op);
+      try {
+        const res = await fetch(SCRIPT_URL, {
+          method: 'POST',
+          redirect: 'follow',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+      } catch (err) {
+        // Fallback for Android WebViews that reject Apps Script POST redirect responses
+        await fetch(SCRIPT_URL, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body
+        });
+      }
     }
 
     async function refreshAndSync() {
@@ -153,9 +164,9 @@
           ? `Synced. ${queue.length} offline change(s) still queued.`
           : `Synced ${items.length} item(s) with Google Sheets.`
         );
-      } catch {
+      } catch (err) {
         render();
-        setStatus(`Offline: showing ${items.length} local item(s), ${queue.length} queued.`);
+        setStatus(`Sync error (${err && err.message ? err.message : 'network'}): ${items.length} local, ${queue.length} queued.`);
       } finally {
         syncing = false;
         syncBtn.disabled = false;
