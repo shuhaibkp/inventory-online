@@ -74,7 +74,9 @@
     .btn-clear { background: #143326; color: var(--text); border: 1px solid var(--border); }
     .btn-refresh { background: #1b4232; color: var(--gold); border: 1px solid var(--gold); }
     .btn-add { width: 100%; background: var(--gold); color: #081c14; margin-top: 10px; }
-    .btn-del { background: var(--danger); color: #fff; padding: 8px 12px; font-size: 12px; margin-top: 8px; }
+    .btn-del { background: var(--danger); color: #fff; padding: 8px 12px; font-size: 12px; }
+    .btn-adj { background: #173b2c; color: var(--text); border: 1px solid var(--border); padding: 8px 10px; font-size: 12px; }
+    .btn-adj.gold { color: var(--gold); border-color: var(--gold); }
     button:disabled { opacity: 0.6; }
 
     .status-bar {
@@ -103,6 +105,7 @@
     .item-top { display: flex; justify-content: space-between; font-weight: 700; gap: 8px; }
     .item-price { color: var(--gold); }
     .meta { font-size: 12px; color: var(--muted); margin-top: 5px; }
+    .item-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 
     .hidden { display: none; }
     .form-title { font-size: 14px; font-weight: 700; color: var(--gold); margin-bottom: 8px; }
@@ -211,9 +214,14 @@
             <span class="item-price">Unit: ${escapeHtml(i.unitPrice || '—')}</span>
           </div>
           <div class="meta">
-            Category: ${escapeHtml(i.category || '—')} | Barcode: ${escapeHtml(i.barcode || 'N/A')} | Box: ${escapeHtml(i.boxPrice || '—')} | Qty: ${escapeHtml(i.inventory || '—')}
+            Category: ${escapeHtml(i.category || '—')} | Barcode: ${escapeHtml(i.barcode || 'N/A')} | Box: ${escapeHtml(i.boxPrice || '—')} | Qty: ${escapeHtml(i.inventory === '' || i.inventory === undefined ? '—' : i.inventory)}
           </div>
-          <button class="btn-del" type="button" onclick="deleteItem('${escapeHtml(i.id)}')">Delete</button>
+          <div class="item-actions">
+            <button class="btn-adj" type="button" onclick="adjustQty('${escapeHtml(i.id)}', -1)">-1</button>
+            <button class="btn-adj" type="button" onclick="adjustQty('${escapeHtml(i.id)}', 1)">+1</button>
+            <button class="btn-adj gold" type="button" onclick="setQtyPrompt('${escapeHtml(i.id)}')">Set Qty</button>
+            <button class="btn-del" type="button" onclick="deleteItem('${escapeHtml(i.id)}')">Delete</button>
+          </div>
         </div>
       `).join('');
     }
@@ -224,6 +232,40 @@
       if (idx >= 0) items[idx] = { ...items[idx], ...incoming, id };
       else items.unshift({ ...incoming, id });
     }
+
+    window.adjustQty = async function(id, delta) {
+      const target = items.find(x => String(x.id) === String(id));
+      if (!target) return;
+      const current = Number.parseInt(String(target.inventory ?? '0'), 10);
+      const base = Number.isNaN(current) ? 0 : current;
+      const next = Math.max(0, base + delta);
+      const updated = { ...target, inventory: String(next), updatedAt: new Date().toISOString() };
+      upsertLocal(updated);
+      queue.push({ action: 'upsert', item: updated });
+      persist();
+      render();
+      setStatus(`Qty updated to ${next}`);
+      await refreshAndSync();
+    };
+
+    window.setQtyPrompt = async function(id) {
+      const target = items.find(x => String(x.id) === String(id));
+      if (!target) return;
+      const input = window.prompt('New inventory quantity:', String(target.inventory ?? '0'));
+      if (input === null) return;
+      const parsed = Number.parseInt(input.trim(), 10);
+      if (Number.isNaN(parsed) || parsed < 0) {
+        setStatus('Enter a valid non-negative number');
+        return;
+      }
+      const updated = { ...target, inventory: String(parsed), updatedAt: new Date().toISOString() };
+      upsertLocal(updated);
+      queue.push({ action: 'upsert', item: updated });
+      persist();
+      render();
+      setStatus(`Qty set to ${parsed}`);
+      await refreshAndSync();
+    };
 
     window.deleteItem = async function(id) {
       items = items.filter(x => String(x.id) !== String(id));
