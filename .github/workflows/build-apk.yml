@@ -1,45 +1,88 @@
 name: Build inventory.online APK
 
 on:
-  workflow_dispatch:
   push:
     branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '20'
+          cache: 'npm'
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: 21
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
-      - name: Initialize Capacitor Android
+      - name: Add Android platform if missing
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
-          npx cap sync android
 
-      - name: Build Debug APK
+      - name: Apply app icon from icon.png
+        if: hashFiles('icon.png') != ''
+        run: |
+          python3 - <<'EOF'
+          import shutil
+          from pathlib import Path
+
+          src = Path("icon.png")
+          res = Path("android/app/src/main/res")
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+
+          pil_ok = False
+          try:
+              from PIL import Image
+              pil_ok = True
+          except Exception:
+              pil_ok = False
+
+          for folder, px in sizes.items():
+              out_dir = res / folder
+              out_dir.mkdir(parents=True, exist_ok=True)
+              for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
+                  dst = out_dir / name
+                  if pil_ok:
+                      with Image.open(src) as im:
+                          im.convert("RGBA").resize((px, px), Image.Resampling.LANCZOS).save(dst)
+                  else:
+                      shutil.copyfile(src, dst)
+          EOF
+
+      - name: Sync Capacitor web assets
+        run: npx cap sync android
+
+      - name: Build debug APK
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: inventory-online-apk
