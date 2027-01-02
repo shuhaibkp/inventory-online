@@ -74,9 +74,10 @@
     .btn-clear { background: #143326; color: var(--text); border: 1px solid var(--border); }
     .btn-refresh { background: #1b4232; color: var(--gold); border: 1px solid var(--gold); }
     .btn-add { width: 100%; background: var(--gold); color: #081c14; margin-top: 10px; }
+    .btn-edit { background: #1f4f3b; color: var(--gold); border: 1px solid var(--gold); padding: 8px 12px; font-size: 12px; }
     .btn-del { background: var(--danger); color: #fff; padding: 8px 12px; font-size: 12px; }
     .btn-adj { background: #173b2c; color: var(--text); border: 1px solid var(--border); padding: 8px 10px; font-size: 12px; }
-    .btn-adj.gold { color: var(--gold); border-color: var(--gold); }
+    .btn-toggle { background: #143326; color: var(--gold); border: 1px solid var(--border); padding: 6px 10px; font-size: 12px; }
     button:disabled { opacity: 0.6; }
 
     .status-bar {
@@ -87,12 +88,14 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      flex-wrap: wrap;
       gap: 8px;
       font-size: 13px;
       color: var(--muted);
       margin-bottom: 12px;
     }
     .status-bar strong { color: var(--text); }
+    .status-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
     .item {
       background: var(--card);
@@ -111,6 +114,27 @@
     .form-title { font-size: 14px; font-weight: 700; color: var(--gold); margin-bottom: 8px; }
     .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .full { grid-column: 1 / -1; }
+
+    .edit-modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(4, 12, 8, 0.88);
+      z-index: 999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .edit-modal.hidden { display: none; }
+    .edit-box {
+      width: 100%;
+      max-width: 440px;
+      background: var(--card);
+      border: 1.5px solid var(--gold);
+      border-radius: 16px;
+      padding: 14px;
+    }
+    .modal-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
   </style>
 </head>
 <body>
@@ -128,7 +152,10 @@
   </div>
 
   <div class="status-bar">
-    <span id="countText"><strong>0 items saved</strong></span>
+    <div class="status-left">
+      <span id="countText"><strong>0 items saved</strong></span>
+      <button id="toggleListBtn" class="btn-toggle" type="button">Show Items</button>
+    </div>
     <span id="statusText">Enter a name or scan to search</span>
   </div>
 
@@ -155,6 +182,33 @@
 
   <div id="list"></div>
 
+  <div id="editModal" class="edit-modal hidden">
+    <form id="editForm" class="edit-box">
+      <div class="form-title">Edit Item</div>
+      <div class="form-grid">
+        <input id="editId" type="hidden" />
+        <input id="editBarcode" placeholder="Barcode" />
+        <input id="editName" placeholder="Item name" />
+        <select id="editCategory">
+          <option>grocery</option>
+          <option>beverage</option>
+          <option>food</option>
+          <option>candy</option>
+          <option>electronics</option>
+          <option>tool</option>
+          <option>tobacco</option>
+        </select>
+        <input id="editUnitPrice" type="number" step="0.01" placeholder="Unit price" />
+        <input id="editBoxPrice" type="number" step="0.01" placeholder="Box price" />
+        <input id="editInventory" type="number" step="1" placeholder="Inventory qty" />
+      </div>
+      <div class="modal-btns">
+        <button id="cancelEditBtn" class="btn-clear" type="button">Cancel</button>
+        <button class="btn-add" style="margin-top:0;" type="submit">Save Changes</button>
+      </div>
+    </form>
+  </div>
+
   <script>
     const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwBYNCAGMDNzaG6s9FhUueMxndF8sF1iLPOAzOr045fYFs4QOGL0xmKi_WOIsfmN2Lp/exec';
     const ITEMS_KEY = 'inventory_online_items_v3';
@@ -164,17 +218,23 @@
     let queue = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]');
     let syncing = false;
     let moduleListenerAdded = false;
+    let showAllItems = false;
 
     const searchEl = document.getElementById('search');
     const scanBtn = document.getElementById('scanBtn');
     const clearBtn = document.getElementById('clearBtn');
     const syncBtn = document.getElementById('syncBtn');
+    const toggleListBtn = document.getElementById('toggleListBtn');
     const countText = document.getElementById('countText');
     const statusText = document.getElementById('statusText');
     const listEl = document.getElementById('list');
     const itemForm = document.getElementById('itemForm');
     const barcodeInput = document.getElementById('barcode');
     const nameInput = document.getElementById('name');
+
+    const editModal = document.getElementById('editModal');
+    const editForm = document.getElementById('editForm');
+    const cancelEditBtn = document.getElementById('cancelEditBtn');
 
     function persist() {
       localStorage.setItem(ITEMS_KEY, JSON.stringify(items));
@@ -207,6 +267,14 @@
 
       syncFormVisibility(q, filtered.length);
 
+      const shouldShowList = Boolean(q) || showAllItems;
+      toggleListBtn.textContent = showAllItems ? 'Hide Items' : 'Show Items';
+
+      if (!shouldShowList) {
+        listEl.innerHTML = '';
+        return;
+      }
+
       listEl.innerHTML = filtered.map(i => `
         <div class="item">
           <div class="item-top">
@@ -219,7 +287,7 @@
           <div class="item-actions">
             <button class="btn-adj" type="button" onclick="adjustQty('${escapeHtml(i.id)}', -1)">-1</button>
             <button class="btn-adj" type="button" onclick="adjustQty('${escapeHtml(i.id)}', 1)">+1</button>
-            <button class="btn-adj gold" type="button" onclick="setQtyPrompt('${escapeHtml(i.id)}')">Set Qty</button>
+            <button class="btn-edit" type="button" onclick="openEdit('${escapeHtml(i.id)}')">Edit</button>
             <button class="btn-del" type="button" onclick="deleteItem('${escapeHtml(i.id)}')">Delete</button>
           </div>
         </div>
@@ -233,6 +301,49 @@
       else items.unshift({ ...incoming, id });
     }
 
+    window.openEdit = function(id) {
+      const target = items.find(x => String(x.id) === String(id));
+      if (!target) return;
+      document.getElementById('editId').value = target.id;
+      document.getElementById('editBarcode').value = target.barcode || '';
+      document.getElementById('editName').value = target.name || '';
+      document.getElementById('editCategory').value = target.category || 'grocery';
+      document.getElementById('editUnitPrice').value = target.unitPrice ?? '';
+      document.getElementById('editBoxPrice').value = target.boxPrice ?? '';
+      document.getElementById('editInventory').value = target.inventory ?? '';
+      editModal.classList.remove('hidden');
+    };
+
+    cancelEditBtn.addEventListener('click', () => {
+      editModal.classList.add('hidden');
+    });
+
+    editForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = document.getElementById('editId').value;
+      const existing = items.find(x => String(x.id) === String(id));
+      if (!existing) return;
+
+      const updated = {
+        ...existing,
+        barcode: document.getElementById('editBarcode').value.trim(),
+        name: document.getElementById('editName').value.trim() || 'Unnamed item',
+        category: document.getElementById('editCategory').value,
+        unitPrice: document.getElementById('editUnitPrice').value.trim(),
+        boxPrice: document.getElementById('editBoxPrice').value.trim(),
+        inventory: document.getElementById('editInventory').value.trim(),
+        updatedAt: new Date().toISOString()
+      };
+
+      upsertLocal(updated);
+      queue.push({ action: 'upsert', item: updated });
+      persist();
+      editModal.classList.add('hidden');
+      render();
+      setStatus('Item updated — syncing...');
+      await refreshAndSync();
+    });
+
     window.adjustQty = async function(id, delta) {
       const target = items.find(x => String(x.id) === String(id));
       if (!target) return;
@@ -245,25 +356,6 @@
       persist();
       render();
       setStatus(`Qty updated to ${next}`);
-      await refreshAndSync();
-    };
-
-    window.setQtyPrompt = async function(id) {
-      const target = items.find(x => String(x.id) === String(id));
-      if (!target) return;
-      const input = window.prompt('New inventory quantity:', String(target.inventory ?? '0'));
-      if (input === null) return;
-      const parsed = Number.parseInt(input.trim(), 10);
-      if (Number.isNaN(parsed) || parsed < 0) {
-        setStatus('Enter a valid non-negative number');
-        return;
-      }
-      const updated = { ...target, inventory: String(parsed), updatedAt: new Date().toISOString() };
-      upsertLocal(updated);
-      queue.push({ action: 'upsert', item: updated });
-      persist();
-      render();
-      setStatus(`Qty set to ${parsed}`);
       await refreshAndSync();
     };
 
@@ -437,10 +529,16 @@
       await refreshAndSync();
     });
 
+    toggleListBtn.addEventListener('click', () => {
+      showAllItems = !showAllItems;
+      render();
+    });
+
     clearBtn.addEventListener('click', () => {
       searchEl.value = '';
       barcodeInput.value = '';
       nameInput.value = '';
+      showAllItems = false;
       render();
       setStatus('Enter a name or scan to search');
     });
