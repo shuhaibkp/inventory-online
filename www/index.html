@@ -261,7 +261,7 @@
       const hasQuery = Boolean(q);
       const showAdd = hasQuery && matchesCount === 0;
       itemForm.classList.toggle('hidden', !showAdd);
-      toggleListBtn.classList.toggle('hidden', showAdd);
+      toggleListBtn.classList.toggle('hidden', hasQuery || showAdd);
       if (showAdd) {
         if (/^\d{4,}$/.test(q) && !barcodeInput.value) barcodeInput.value = q;
         else if (!nameInput.value) nameInput.value = q;
